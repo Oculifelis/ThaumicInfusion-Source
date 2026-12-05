@@ -4,6 +4,9 @@ import com.mojang.serialization.Codec;
 import com.mojang.serialization.MapCodec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import com.thaumaturgicinfusion.TIRegistry;
+import com.thaumaturgicinfusion.ThaumaturgicInfusion;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.neoforged.neoforge.common.NeoForgeMod;
 import com.thaumaturgicinfusion.world.InfusionWorld;
 import com.thaumaturgicinfusion.world.Resolved;
 import com.thaumaturgicinfusion.world.StorageEffects;
@@ -724,18 +727,25 @@ public final class Behaviours {
 
     /** Remembers which players a Flight block let fly, so leaving the column takes it away again. */
     public static final class FlightGrants {
+        private static final AttributeModifier VOLATUS = new AttributeModifier(ThaumaturgicInfusion.id("volatus_flight"),
+                1.0, AttributeModifier.Operation.ADD_VALUE);
+
         private FlightGrants() {
         }
 
         static void grant(Player p, long until) {
             if (p.isCreative() || p.isSpectator())
                 return;
-            boolean had = p.getData(TIRegistry.FLIGHT_UNTIL) > 0;
+            var flight = p.getAttribute(NeoForgeMod.CREATIVE_FLIGHT);
+            if (flight == null) return;
             p.setData(TIRegistry.FLIGHT_UNTIL, until);
-            if (!had || !p.getAbilities().mayfly) {
-                p.getAbilities().mayfly = true;
-                p.getAbilities().flying = true;
-                p.onUpdateAbilities();
+            if (!flight.hasModifier(VOLATUS.id())) {
+                boolean alreadyAllowed = p.mayFly();
+                flight.addPermanentModifier(VOLATUS);
+                if (!alreadyAllowed) {
+                    p.getAbilities().flying = true;
+                    p.onUpdateAbilities();
+                }
             }
         }
 
@@ -745,11 +755,12 @@ public final class Behaviours {
             if (until <= 0 || gameTime <= until)
                 return;
             p.setData(TIRegistry.FLIGHT_UNTIL, 0L);
-            if (p.isCreative() || p.isSpectator())
-                return;
-            p.getAbilities().mayfly = false;
-            p.getAbilities().flying = false;
-            p.onUpdateAbilities();
+            var flight = p.getAttribute(NeoForgeMod.CREATIVE_FLIGHT);
+            if (flight != null) flight.removeModifier(VOLATUS.id());
+            if (!p.mayFly() && !p.isSpectator() && !p.isCreative() && p.getAbilities().flying) {
+                p.getAbilities().flying = false;
+                p.onUpdateAbilities();
+            }
         }
     }
 }

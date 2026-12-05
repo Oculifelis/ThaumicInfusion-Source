@@ -9,7 +9,7 @@ import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
@@ -84,26 +84,20 @@ public final class InfusionEvents {
     }
 
     private static void onPlace(BlockEvent.EntityPlaceEvent event) {
-        if (!(event.getLevel() instanceof ServerLevel level))
-            return;
-        BlockPos pos = event.getPos();
-        Block placed = event.getPlacedBlock().getBlock();
-        Infusion infusion = null;
-        Direction facing = Direction.NORTH;
-        if (event.getEntity() instanceof LivingEntity living) {
-            facing = living.getDirection();
-            for (InteractionHand hand : InteractionHand.values()) {
-                ItemStack held = living.getItemInHand(hand);
-                if (held.getItem() instanceof BlockItem bi && bi.getBlock() == placed && held.has(TIRegistry.INFUSION.get())) {
-                    infusion = held.get(TIRegistry.INFUSION.get());
-                    break;
-                }
-            }
-        }
-        if (infusion != null && !infusion.isEmpty())
-            InfusionWorld.place(level, pos, placed, infusion, facing);
-        else
+        // Item placement is committed by CommonHooks after all cancellation listeners have run.
+        if (!(event.getEntity() instanceof Player) && event.getLevel() instanceof ServerLevel level)
+            InfusionWorld.remove(level, event.getPos());
+    }
+
+    public static void onItemPlaced(UseOnContext context, ItemStack used, BlockPos pos) {
+        if (!(context.getLevel() instanceof ServerLevel level)) return;
+        Block placed = level.getBlockState(pos).getBlock();
+        Infusion infusion = used.get(TIRegistry.INFUSION.get());
+        if (used.getItem() instanceof BlockItem item && item.getBlock() == placed && infusion != null && !infusion.isEmpty()) {
+            InfusionWorld.place(level, pos, placed, infusion, context.getHorizontalDirection());
+        } else {
             InfusionWorld.remove(level, pos);
+        }
     }
 
     /** Broken infused blocks drop their item with the infusion still on it, and spill any stored items. */
