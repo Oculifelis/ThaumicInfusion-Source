@@ -3,7 +3,7 @@
   "minVersion": "0.8",
   "package": "com.thaumaturgicinfusion.mixin",
   "compatibilityLevel": "JAVA_21",
-  "mixins": ["BlockStateMixin", "BlockStateBaseMixin", "LightEngineMixin", "StabilitySurveyMixin", "PistonBaseBlockMixin"],
+  "mixins": ["BlockStateMixin", "BlockStateBaseMixin", "LightEngineMixin", "StabilitySurveyMixin", "PistonBaseBlockMixin", "CommonHooksMixin"],
   "client": ["client.RenderSectionRegionMixin"],
   "injectors": {"defaultRequire": 1}
 }
