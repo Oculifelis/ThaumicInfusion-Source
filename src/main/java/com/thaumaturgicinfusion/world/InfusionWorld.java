@@ -64,6 +64,36 @@ public final class InfusionWorld {
         afterChange(level, pos, old, null);
     }
 
+    /**
+     * A tool changed the block in place (stripping, tilling, pathing, scraping, waxing): the infusion and any stored
+     * items stay with the new block. False when no infusion of the old block is there.
+     */
+    public static boolean carryOver(Level level, BlockPos pos, Block from, Block to) {
+        InfusionIndex index = InfusionIndex.peek(level);
+        Resolved r = index == null ? null : index.get(pos.asLong());
+        if (r == null || r.block() != from)
+            return false;
+        if (to != from)
+            write(level, r.entry().withBlock(BuiltInRegistries.BLOCK.getKey(to)));
+        return true;
+    }
+
+    /** An infused block starts to fall: take its entry off the world (stored items spill where it stood). */
+    public static InfusedBlocks.Entry lift(Level level, BlockPos pos, Block block) {
+        InfusionIndex index = InfusionIndex.peek(level);
+        Resolved r = index == null ? null : index.get(pos.asLong());
+        if (r == null || r.block() != block)
+            return null;
+        InfusedBlocks.Entry entry = r.entry();
+        remove(level, pos);
+        return entry;
+    }
+
+    /** A falling infused block landed as {@code block} at pos. */
+    public static void land(Level level, BlockPos pos, Block block, InfusedBlocks.Entry carried) {
+        write(level, carried.movedTo(pos, BuiltInRegistries.BLOCK.getKey(block), level.hasNeighborSignal(pos)));
+    }
+
     /** Light, redstone and capabilities around a block whose infusion changed. Runs on either side. */
     static void afterChange(Level level, BlockPos pos, Resolved old, Resolved now) {
         BlockProps before = old == null ? BlockProps.NONE : old.props();

@@ -2,8 +2,11 @@ package com.thaumaturgicinfusion.world;
 
 import com.thaumaturgicinfusion.TIRegistry;
 import com.thaumaturgicinfusion.effect.Behaviours;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -23,12 +26,14 @@ import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.neoforge.capabilities.Capabilities;
+import net.neoforged.neoforge.capabilities.ICapabilityInvalidationListener;
 import net.neoforged.neoforge.capabilities.RegisterCapabilitiesEvent;
 import net.neoforged.neoforge.transfer.InfiniteResourceHandler;
 import net.neoforged.neoforge.transfer.ResourceHandler;
 import net.neoforged.neoforge.transfer.fluid.FluidResource;
 import net.neoforged.neoforge.transfer.item.ItemResource;
 import net.neoforged.neoforge.transfer.item.VanillaContainerWrapper;
+import net.neoforged.neoforge.transfer.transaction.TransactionContext;
 
 /**
  * The capability effects: Vacuos (disguised inventory), Permutatio (extension of a linked inventory) and Aqua
@@ -38,6 +43,7 @@ public final class StorageEffects {
     private static final MenuType<?>[] MENUS = {MenuType.GENERIC_9x1, MenuType.GENERIC_9x2, MenuType.GENERIC_9x3,
             MenuType.GENERIC_9x4, MenuType.GENERIC_9x5, MenuType.GENERIC_9x6};
     private static final Map<Level, Map<Long, Inventory>> OPEN = new ConcurrentHashMap<>();
+    private static final Map<Level, Map<Long, LinkWatch>> WATCHES = new ConcurrentHashMap<>();
     private static final ThreadLocal<Integer> DEPTH = ThreadLocal.withInitial(() -> 0);
 
     private StorageEffects() {
@@ -47,7 +53,10 @@ public final class StorageEffects {
     static final class Inventory extends SimpleContainer {
         private final ServerLevel level;
         private final BlockPos pos;
+        /** Saved stacks past the last row, kept when a pack lowers the row count. */
+        private final List<ItemStack> overflow;
         private boolean loading;
+        private boolean gone;
 
         Inventory(ServerLevel level, BlockPos pos, int rows) {
             super(rows * 9);
@@ -58,16 +67,20 @@ public final class StorageEffects {
             if (saved != null)
                 for (int i = 0; i < Math.min(saved.size(), getContainerSize()); i++)
                     setItem(i, saved.get(i).copy());
+            overflow = saved == null || saved.size() <= getContainerSize() ? List.of()
+                    : saved.subList(getContainerSize(), saved.size()).stream().map(ItemStack::copy).toList();
             loading = false;
         }
 
         @Override
         public void setChanged() {
             super.setChanged();
-            if (loading)
+            if (loading || gone)
                 return;
+            List<ItemStack> all = new ArrayList<>(getItems());
+            all.addAll(overflow);
             LevelChunk chunk = level.getChunkAt(pos);
-            chunk.setData(TIRegistry.STORED_ITEMS, chunk.getData(TIRegistry.STORED_ITEMS).with(pos.asLong(), getItems()));
+            chunk.setData(TIRegistry.STORED_ITEMS, chunk.getData(TIRegistry.STORED_ITEMS).with(pos.asLong(), all));
         }
 
         @Override
@@ -93,34 +106,79 @@ public final class StorageEffects {
         player.openMenu(new SimpleMenuProvider((id, playerInv, p) -> new ChestMenu(MENUS[rows - 1], id, playerInv, inv, rows), title));
     }
 
-    /** Called when an infused block breaks: spill its inventory. */
-    static void dropContents(ServerLevel level, BlockPos pos, Resolved r) {
-        Behaviours.Storage storage = r == null ? null : r.find(Behaviours.Storage.class);
-        if (storage != null)
-            Containers.dropContents(level, pos, inventory(level, pos, storage.rows()));
-    }
-
-    /** The infusion at pos is gone: forget the live inventory and the stored items. */
+    /** The infusion at pos is gone: close the live inventory and spill every stored item, whatever state the block was in. */
     static void forget(Level level, BlockPos pos) {
         Map<Long, Inventory> open = OPEN.get(level);
-        if (open != null)
-            open.remove(pos.asLong());
+        Inventory live = open == null ? null : open.remove(pos.asLong());
+        if (live != null) {
+            // A menu or pipe may still hold it: empty it so nothing can be taken twice.
+            live.gone = true;
+            live.clearContent();
+        }
         if (level.isClientSide())
             return;
         LevelChunk chunk = level.getChunkAt(pos);
         StoredItems stored = chunk.getExistingDataOrNull(TIRegistry.STORED_ITEMS);
-        if (stored != null && stored.slots().containsKey(pos.asLong()))
-            chunk.setData(TIRegistry.STORED_ITEMS, stored.without(pos.asLong()));
+        List<ItemStack> items = stored == null ? null : stored.slots().get(pos.asLong());
+        if (items == null)
+            return;
+        chunk.setData(TIRegistry.STORED_ITEMS, stored.without(pos.asLong()));
+        for (ItemStack stack : items)
+            if (!stack.isEmpty())
+                Containers.dropItemStack(level, pos.getX(), pos.getY(), pos.getZ(), stack.copy());
     }
 
     static void unloadLevel(Level level) {
         OPEN.remove(level);
+        WATCHES.remove(level);
     }
 
     static void unloadChunk(Level level, LevelChunk chunk) {
         Map<Long, Inventory> open = OPEN.get(level);
         if (open != null)
             open.keySet().removeIf(p -> chunk.getPos().equals(net.minecraft.world.level.ChunkPos.containing(BlockPos.of(p))));
+    }
+
+    /** Drops what pipes cached at a Permutatio block when the inventory it links to changes, unloads or loads. */
+    private static final class LinkWatch implements ICapabilityInvalidationListener {
+        /** Links being invalidated right now, so two blocks linked to each other cannot loop. */
+        private static final Set<BlockPos> ACTIVE = new HashSet<>();
+        private final ServerLevel level;
+        private final BlockPos pos;
+        private final BlockPos link;
+
+        LinkWatch(ServerLevel level, BlockPos pos, BlockPos link) {
+            this.level = level;
+            this.pos = pos;
+            this.link = link;
+        }
+
+        @Override
+        public boolean onInvalidate() {
+            Map<Long, LinkWatch> watches = WATCHES.get(level);
+            if (watches == null || !watches.remove(pos.asLong(), this))
+                return false;
+            boolean outer = ACTIVE.add(link);
+            try {
+                if (!ACTIVE.contains(pos))
+                    level.invalidateCapabilities(pos);
+            } finally {
+                if (outer)
+                    ACTIVE.remove(link);
+            }
+            return false;
+        }
+    }
+
+    /** The level holds its listeners weakly, so WATCHES keeps the one for each block. */
+    private static void watch(ServerLevel level, BlockPos pos, BlockPos link) {
+        Map<Long, LinkWatch> watches = WATCHES.computeIfAbsent(level, l -> new ConcurrentHashMap<>());
+        LinkWatch now = watches.get(pos.asLong());
+        if (now != null && now.link.equals(link))
+            return;
+        LinkWatch fresh = new LinkWatch(level, pos.immutable(), link);
+        watches.put(pos.asLong(), fresh);
+        level.registerCapabilityListener(link, fresh);
     }
 
     // ---- capabilities -----------------------------------------------------------------------------------------------
@@ -143,6 +201,7 @@ public final class StorageEffects {
             return VanillaContainerWrapper.of(inventory(sl, pos, storage.rows()));
         if (r.find(Behaviours.InventoryLink.class) != null && r.entry().link().isPresent() && DEPTH.get() < 4) {
             BlockPos link = r.entry().link().get();
+            watch(sl, pos, link);
             if (!level.isLoaded(link))
                 return null;
             DEPTH.set(DEPTH.get() + 1);
@@ -159,6 +218,23 @@ public final class StorageEffects {
         InfusionIndex index = InfusionIndex.peek(level);
         Resolved r = index == null ? null : index.get(pos, state);
         Behaviours.FluidSource source = r == null ? null : r.find(Behaviours.FluidSource.class);
-        return source == null ? null : new InfiniteResourceHandler<>(FluidResource.of(source.fluid()));
+        return source == null ? null : new InfiniteSource(FluidResource.of(source.fluid()));
+    }
+
+    /** Endless source of one fluid: drains any amount, accepts nothing. */
+    private static final class InfiniteSource extends InfiniteResourceHandler<FluidResource> {
+        InfiniteSource(FluidResource fluid) {
+            super(fluid);
+        }
+
+        @Override
+        public int insert(int index, FluidResource resource, int amount, TransactionContext transaction) {
+            return 0;
+        }
+
+        @Override
+        public boolean isValid(int index, FluidResource resource) {
+            return false;
+        }
     }
 }

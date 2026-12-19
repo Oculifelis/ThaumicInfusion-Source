@@ -21,6 +21,6 @@ abstract class CommonHooksMixin {
     private static void ti$acceptedPlacement(UseOnContext context, CallbackInfoReturnable<InteractionResult> result,
             @Local(ordinal = 1) ItemStack beforeUse, @Local List<BlockSnapshot> changes) {
         if (!changes.isEmpty())
-            InfusionEvents.onItemPlaced(context, beforeUse, changes.getFirst().getPos());
+            InfusionEvents.onItemPlaced(context, beforeUse, changes.getFirst().getPos(), changes.getFirst().getState());
     }
 }

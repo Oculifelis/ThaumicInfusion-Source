@@ -1,10 +1,21 @@
 package com.thaumaturgicinfusion.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.thaumaturgicinfusion.effect.BlockProps;
+import com.thaumaturgicinfusion.world.InfusionEvents;
 import com.thaumaturgicinfusion.world.InfusionHooks;
+import com.thaumaturgicinfusion.world.InfusionIndex;
+import com.thaumaturgicinfusion.world.Resolved;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.BiConsumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Explosion;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -66,5 +77,20 @@ public abstract class BlockStateBaseMixin {
         BlockProps p = ti$props(level, pos);
         if (p != null && p.halfShape && !cir.getReturnValue().isEmpty())
             cir.setReturnValue(InfusionHooks.HALF);
+    }
+
+    /** An infused block blown up keeps its infusion on the drop and spills its stored items. */
+    @WrapMethod(method = "onExplosionHit")
+    private void ti$exploded(ServerLevel level, BlockPos pos, Explosion explosion, BiConsumer<ItemStack, BlockPos> drops, Operation<Void> original) {
+        InfusionIndex index = InfusionIndex.peek(level);
+        Resolved infused = index == null ? null : index.get(pos, (BlockState) (Object) this);
+        if (infused == null) {
+            original.call(level, pos, explosion, drops);
+            return;
+        }
+        List<ItemStack> loot = new ArrayList<>();
+        original.call(level, pos, explosion, (BiConsumer<ItemStack, BlockPos>) (stack, at) -> loot.add(stack));
+        InfusionEvents.onExploded(level, pos, infused, loot);
+        loot.forEach(stack -> drops.accept(stack, pos));
     }
 }

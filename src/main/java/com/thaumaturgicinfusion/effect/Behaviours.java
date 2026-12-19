@@ -35,6 +35,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LightningBolt;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
@@ -43,6 +44,7 @@ import net.minecraft.world.item.ItemUtils;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.phys.AABB;
@@ -371,12 +373,14 @@ public final class Behaviours {
         @Override
         public void tick(ServerLevel level, BlockPos pos, Resolved block, long gameTime) {
             BlockPos at = pos.above();
-            if (!level.isEmptyBlock(at) || !level.isEmptyBlock(at.above()) || level.getRandom().nextFloat() >= chance)
+            if (entities.isEmpty() || !level.isEmptyBlock(at) || !level.isEmptyBlock(at.above()) || level.getRandom().nextFloat() >= chance)
                 return;
             boolean lit = level.getMaxLocalRawBrightness(at) > 8;
             if (lit == dark)
                 return;
             EntityType<?> type = entities.get(level.getRandom().nextInt(entities.size()));
+            if (block.props().denyMonsterSpawns && type.getCategory() == MobCategory.MONSTER)
+                return;
             if (level.getEntitiesOfClass(Entity.class, box(pos, 8), n -> n.getType() == type).size() >= maxNearby)
                 return;
             Entity e = type.create(level, EntitySpawnReason.SPAWNER);
@@ -435,7 +439,7 @@ public final class Behaviours {
         }
     }
 
-    /** Holds living things on top in place (Vinculum: everything up to {@code height} blocks above). */
+    /** Holds living things in place (Vinculum: inside the block and up to {@code height} blocks above it). */
     public record Trap(int height) implements EffectBehaviour {
         public static final MapCodec<Trap> CODEC = RecordCodecBuilder.mapCodec(i -> i.group(
                 Codec.intRange(1, 3).fieldOf("height").forGetter(Trap::height)
@@ -448,7 +452,7 @@ public final class Behaviours {
 
         @Override
         public void entityNear(Level level, BlockPos pos, Resolved block, Entity entity, int dy) {
-            if (dy < height && entity instanceof LivingEntity && !(entity instanceof Player p && p.getAbilities().instabuild))
+            if (dy <= height && entity instanceof LivingEntity && !(entity instanceof Player p && p.getAbilities().instabuild))
                 entity.setDeltaMovement(0, Math.min(0, entity.getDeltaMovement().y), 0);
         }
     }
@@ -528,11 +532,17 @@ public final class Behaviours {
             return InteractionResult.SUCCESS;
         }
 
+        /** Solid on top, dry, and nothing that burns whoever stands on it. */
+        public static boolean safeFloor(Level level, BlockPos pos) {
+            BlockState floor = level.getBlockState(pos);
+            return floor.isFaceSturdy(level, pos, Direction.UP) && floor.getFluidState().isEmpty() && !floor.is(Blocks.MAGMA_BLOCK);
+        }
+
         private void warp(ServerLevel level, BlockPos pos, LivingEntity entity) {
             RandomSource r = level.getRandom();
             for (int tries = 0; tries < 64; tries++) {
                 BlockPos p = pos.offset(r.nextInt(radius * 2) - radius, r.nextInt(radius * 2) - radius, r.nextInt(radius * 2) - radius);
-                if (!level.isEmptyBlock(p.below()) && level.isEmptyBlock(p) && level.isEmptyBlock(p.above())) {
+                if (safeFloor(level, p.below()) && level.isEmptyBlock(p) && level.isEmptyBlock(p.above())) {
                     entity.teleportTo(p.getX() + 0.5, p.getY(), p.getZ() + 0.5);
                     entity.setPortalCooldown(cooldown);
                     level.playSound(null, p, SoundEvents.ENDERMAN_TELEPORT, SoundSource.BLOCKS, 0.6f, 1.2f);
@@ -606,7 +616,7 @@ public final class Behaviours {
             if (dest == null || !level.isLoaded(dest))
                 return;
             Resolved there = InfusionWorld.get(level, dest);
-            if (there == null || there.find(Portal.class) == null || !level.isEmptyBlock(dest.above()) || !level.isEmptyBlock(dest.above(2)))
+            if (there == null || there.find(Portal.class) == null || !there.entry().link().equals(Optional.of(block.pos())) || !level.isEmptyBlock(dest.above()) || !level.isEmptyBlock(dest.above(2)))
                 return;
             entity.teleportTo(dest.getX() + 0.5, dest.getY() + 1, dest.getZ() + 0.5);
             entity.setPortalCooldown(cooldown);

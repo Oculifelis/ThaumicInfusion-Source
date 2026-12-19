@@ -49,7 +49,7 @@ public final class TIJadePlugin implements IWailaPlugin {
                 return;
             BlockState state = accessor.getBlockState();
             Resolved r = index.get(accessor.getPosition(), state);
-            if (r == null || r.entry().disguise().isPresent()
+            if (r == null || InfusionLooks.disguised(r)
                     || InfusionLooks.look(level, accessor.getPosition(), state).isAir())
                 return;
             MutableComponent names = Component.empty();
