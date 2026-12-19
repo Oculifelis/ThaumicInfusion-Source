@@ -31,7 +31,7 @@ public record InfusedBlocks(Map<Long, Entry> blocks) {
      */
     public record Entry(long pos, ResourceLocation block, Infusion infusion, Optional<Direction> facing, Optional<BlockPos> link,
                         Optional<BlockState> disguise, boolean powered) {
-        static final Codec<Entry> CODEC = RecordCodecBuilder.create(i -> i.group(
+        public static final Codec<Entry> CODEC = RecordCodecBuilder.create(i -> i.group(
                 Codec.LONG.fieldOf("pos").forGetter(Entry::pos),
                 ResourceLocation.CODEC.fieldOf("block").forGetter(Entry::block),
                 Infusion.CODEC.fieldOf("effects").forGetter(Entry::infusion),
@@ -55,6 +55,15 @@ public record InfusedBlocks(Map<Long, Entry> blocks) {
 
         public Entry withPowered(boolean powered) {
             return new Entry(pos, block, infusion, facing, link, disguise, powered);
+        }
+
+        public Entry withBlock(ResourceLocation block) {
+            return new Entry(pos, block, infusion, facing, link, disguise, powered);
+        }
+
+        /** The same infusion at another position (a block that fell). Links pointed from the old spot, so they go. */
+        public Entry movedTo(BlockPos to, ResourceLocation block, boolean powered) {
+            return new Entry(to.asLong(), block, infusion, facing, Optional.empty(), disguise, powered);
         }
     }
 

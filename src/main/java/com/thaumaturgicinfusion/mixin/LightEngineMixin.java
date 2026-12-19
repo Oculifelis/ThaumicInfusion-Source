@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Vitreus: the light engine sees an infused block as air (or as a light block when it also carries Lux), so light
+ * Vitreus: the light engine sees an infused block as air (or as a light block when it gives off light), so light
  * passes through it like glass. Runs on the light thread; the index is a concurrent map.
  */
 @Mixin(LightEngine.class)
@@ -33,8 +33,10 @@ public abstract class LightEngineMixin {
         BlockProps p = InfusionHooks.props(chunkSource.getLevel(), pos, state);
         if (p == null || !p.transparent)
             return;
-        cir.setReturnValue(p.light > 0
-                ? Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, Math.min(15, p.light))
+        // The block's own light and Lux both count.
+        int light = state.getLightEmission(chunkSource.getLevel(), pos);
+        cir.setReturnValue(light > 0
+                ? Blocks.LIGHT.defaultBlockState().setValue(LightBlock.LEVEL, Math.min(15, light))
                 : Blocks.AIR.defaultBlockState());
     }
 }

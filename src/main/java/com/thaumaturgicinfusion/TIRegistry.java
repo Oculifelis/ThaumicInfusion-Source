@@ -102,6 +102,11 @@ public final class TIRegistry {
                         }
                     })
                     .build());
+    /** Infusion carried by a falling block (sand, gravel) until it lands or breaks (server only). */
+    public static final Supplier<AttachmentType<InfusedBlocks>> FALLING_INFUSION = ATTACHMENTS.register("falling_infusion",
+            () -> AttachmentType.builder(() -> InfusedBlocks.EMPTY)
+                    .serialize(InfusedBlocks.CODEC, b -> !b.isEmpty())
+                    .build());
     /** Contents of Vacuos blocks, per chunk (server only). */
     public static final Supplier<AttachmentType<StoredItems>> STORED_ITEMS = ATTACHMENTS.register("stored_items",
             () -> AttachmentType.builder(() -> StoredItems.EMPTY)

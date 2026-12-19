@@ -61,6 +61,10 @@ final class Interactions {
                     if (portal && (partner == null || partner.find(Behaviours.Portal.class) == null)) {
                         player.displayClientMessage(Component.translatable("message.thaumaturgicinfusion.link_failed"), true);
                     } else {
+                        if (portal) {
+                            unlinkPartner(level, pos, r);
+                            unlinkPartner(level, other, partner);
+                        }
                         InfusionWorld.update(level, pos, e -> e.withLink(Optional.of(other)));
                         if (portal)
                             InfusionWorld.update(level, other, e -> e.withLink(Optional.of(pos)));
@@ -72,10 +76,9 @@ final class Interactions {
             }
             if (target == null && r.entry().link().isPresent()) {
                 if (server) {
-                    BlockPos other = r.entry().link().get();
-                    InfusionWorld.update(level, pos, e -> e.withLink(Optional.empty()));
                     if (portal)
-                        InfusionWorld.update(level, other, e -> e.link().equals(Optional.of(pos)) ? e.withLink(Optional.empty()) : e);
+                        unlinkPartner(level, pos, r);
+                    InfusionWorld.update(level, pos, e -> e.withLink(Optional.empty()));
                     player.displayClientMessage(Component.translatable("message.thaumaturgicinfusion.unlinked"), true);
                 }
                 return InteractionResult.SUCCESS;
@@ -86,12 +89,20 @@ final class Interactions {
             }
             return InteractionResult.PASS;
         }
-        // Not infused: remember an inventory for Permutatio. The client only guesses from the block entity.
-        if (level.getBlockEntity(pos) == null)
+        // Remember an inventory for Permutatio: a Vacuos block, or a block entity (the client only guesses from that).
+        boolean storage = r != null && r.find(Behaviours.Storage.class) != null;
+        if (!storage && level.getBlockEntity(pos) == null)
             return InteractionResult.PASS;
         if (server && level.getCapability(Capabilities.ItemHandler.BLOCK, pos, null) != null)
             remember(level, pos, player, wand);
         return InteractionResult.SUCCESS;
+    }
+
+    /** The portal linked to the one at pos stops pointing back at it. */
+    private static void unlinkPartner(Level level, BlockPos pos, Resolved portal) {
+        Optional<BlockPos> back = Optional.of(pos);
+        portal.entry().link().ifPresent(old ->
+                InfusionWorld.update(level, old, e -> e.link().equals(back) ? e.withLink(Optional.empty()) : e));
     }
 
     private static void remember(Level level, BlockPos pos, Player player, ItemStack wand) {

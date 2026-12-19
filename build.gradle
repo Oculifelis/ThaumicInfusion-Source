@@ -46,6 +46,18 @@ dependencies {
     runtimeOnly files('libs/Jade-1.21.1-NeoForge-15.10.3.jar')
 }
 
+sourceSets {
+    // Dev-only GameTests: a second mod, ti_test, loaded only in test runs. Never part of the jar.
+    gametest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+configurations {
+    gametestImplementation.extendsFrom implementation
+    gametestRuntimeOnly.extendsFrom runtimeOnly
+}
+
 neoForge {
     version = project.neo_version
 
@@ -60,6 +72,12 @@ neoForge {
             gameDirectory = project.file('run/server')
             programArgument '--nogui'
         }
+        gameTestServer {
+            type = "gameTestServer"
+            gameDirectory = project.file('run/gametest')
+            jvmArgument '-Xmx3G'
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'ti_test'
+        }
         configureEach {
             systemProperty 'forge.logging.markers', ''
             logLevel = org.slf4j.event.Level.INFO
@@ -70,8 +88,15 @@ neoForge {
         "${mod_id}" {
             sourceSet(sourceSets.main)
         }
+        ti_test {
+            sourceSet(sourceSets.gametest)
+        }
     }
 }
+neoForge.addModdingDependenciesTo(sourceSets.gametest)
+neoForge.runs.client.loadedMods = [neoForge.mods.thaumaturgicinfusion]
+neoForge.runs.server.loadedMods = [neoForge.mods.thaumaturgicinfusion]
+neoForge.runs.gameTestServer.loadedMods = [neoForge.mods.thaumaturgicinfusion, neoForge.mods.ti_test]
 
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
     var replaceProperties = [

@@ -1,5 +1,6 @@
 package com.thaumaturgicinfusion.client;
 
+import com.thaumaturgicinfusion.effect.Behaviours;
 import com.thaumaturgicinfusion.effect.BlockProps;
 import com.thaumaturgicinfusion.world.InfusionIndex;
 import com.thaumaturgicinfusion.world.Resolved;
@@ -40,13 +41,18 @@ public final class InfusionLooks {
         if (p.visibility == BlockProps.Visibility.REVEALED && !revealed
                 || p.visibility == BlockProps.Visibility.DARK && LIT.contains(pos.asLong()))
             return Blocks.AIR.defaultBlockState();
-        if (r.entry().disguise().isPresent())
+        if (disguised(r))
             return r.entry().disguise().get();
         if (p.halfShape) {
             BlockState slab = SLABS.computeIfAbsent(state.getBlock(), InfusionLooks::slabFor);
             return slab.getBlock() == state.getBlock() ? state : slab;
         }
         return state;
+    }
+
+    /** Wearing a Superbia disguise that Machina has not switched off. */
+    public static boolean disguised(Resolved r) {
+        return r.entry().disguise().isPresent() && r.find(Behaviours.Disguise.class) != null;
     }
 
     /** Arbor draws as the matching bottom slab when one exists ("oak_planks" -> "oak_slab", "stone_bricks" -> "stone_brick_slab"). */

@@ -35,8 +35,9 @@ public final class TIJeiPlugin implements IModPlugin {
     }
 
     static final RecipeType<Effect> ASPECT_EFFECTS = new RecipeType<>(ThaumaturgicInfusion.id("aspect_effects"), Effect.class);
-    // Mirrors ESSENTIA_PER_COST in tools/gen_data.py, which scales each infusion recipe's essentia from the cost.
+    // Mirrors tools/gen_data.py: each infusion recipe takes the cost times 8, plus 4 Praecantatio.
     private static final int ESSENTIA_PER_COST = 8;
+    private static final int PRAECANTATIO = 4;
     private static final String[] INFO = {"infusion_sigil", "infusion_core", "essentia_block", "essentia_bricks", "essentia_chiseled"};
 
     @Override
@@ -70,6 +71,11 @@ public final class TIJeiPlugin implements IModPlugin {
         }
     }
 
+    /** Total essentia of the shipped recipe. An effect made from Praecantatio itself takes only the flat amount. */
+    private static int essentia(AspectEffect effect) {
+        return effect.aspect().getPath().equals("praecantatio") ? PRAECANTATIO : effect.cost() * ESSENTIA_PER_COST + PRAECANTATIO;
+    }
+
     private static final class EffectCategory extends AbstractRecipeCategory<Effect> {
         EffectCategory(IGuiHelper gui) {
             super(ASPECT_EFFECTS, Component.translatable("jei.thaumaturgicinfusion.aspect_effects"),
@@ -88,7 +94,7 @@ public final class TIJeiPlugin implements IModPlugin {
             ResourceLocation id = recipe.id();
             builder.addText(Component.translatable("aspect_effect." + id.getNamespace() + "." + id.getPath()), 136, 10)
                     .setPosition(24, 2).setColor(0xFF404040);
-            builder.addText(Component.translatable("jei.thaumaturgicinfusion.cost", recipe.effect().cost() * ESSENTIA_PER_COST), 136, 10)
+            builder.addText(Component.translatable("jei.thaumaturgicinfusion.cost", essentia(recipe.effect())), 136, 10)
                     .setPosition(24, 12).setColor(0xFF707070);
             builder.addText(Component.translatableWithFallback("jei." + id.getNamespace() + ".effect." + id.getPath(), ""), 160, 50)
                     .setPosition(0, 24).setColor(0xFF404040);

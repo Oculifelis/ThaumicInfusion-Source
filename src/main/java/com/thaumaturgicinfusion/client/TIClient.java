@@ -1,5 +1,6 @@
 package com.thaumaturgicinfusion.client;
 
+import com.leclowndu93150.thaumaturge.api.items.GogglesAccess;
 import com.thaumaturgicinfusion.ThaumaturgicInfusion;
 import com.thaumaturgicinfusion.TIRegistry;
 import com.thaumaturgicinfusion.effect.BlockProps;
@@ -61,7 +62,7 @@ public final class TIClient {
         if (level == null || player == null || mc.isPaused())
             return;
         InfusionIndex index = InfusionIndex.peek(level);
-        boolean goggles = player.getItemBySlot(EquipmentSlot.HEAD).is(TIRegistry.REVEALS_VEILED);
+        boolean goggles = player.getItemBySlot(EquipmentSlot.HEAD).is(TIRegistry.REVEALS_VEILED) || GogglesAccess.wearsRevealingGear(player);
         boolean revealChanged = goggles != InfusionLooks.revealed;
         InfusionLooks.revealed = goggles;
         if (index == null || index.isEmpty())

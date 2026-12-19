@@ -5,6 +5,7 @@ import com.thaumaturgicinfusion.TIRegistry;
 import com.thaumaturgicinfusion.effect.Behaviours;
 import com.thaumaturgicinfusion.effect.BlockProps;
 import com.thaumaturgicinfusion.effect.EffectBehaviour;
+import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -13,12 +14,14 @@ import net.minecraft.world.item.context.UseOnContext;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.event.RegisterCommandsEvent;
@@ -89,13 +92,17 @@ public final class InfusionEvents {
             InfusionWorld.remove(level, event.getPos());
     }
 
-    public static void onItemPlaced(UseOnContext context, ItemStack used, BlockPos pos) {
+    public static void onItemPlaced(UseOnContext context, ItemStack used, BlockPos pos, BlockState before) {
         if (!(context.getLevel() instanceof ServerLevel level)) return;
         Block placed = level.getBlockState(pos).getBlock();
         Infusion infusion = used.get(TIRegistry.INFUSION.get());
         if (used.getItem() instanceof BlockItem item && item.getBlock() == placed && infusion != null && !infusion.isEmpty()) {
             InfusionWorld.place(level, pos, placed, infusion, context.getHorizontalDirection());
-        } else {
+        } else if (!(used.getItem() instanceof BlockItem) && !level.getBlockState(pos).isAir()
+                && InfusionWorld.carryOver(level, pos, before.getBlock(), placed)) {
+            // Stripped, tilled, pathed, scraped or waxed: the infusion stays with the changed block.
+        } else if (!(used.getItem() instanceof BlockItem item && item.getBlock() == placed && before.getBlock() == placed)) {
+            // A plain slab added to an infused one of the same kind leaves the infusion alone.
             InfusionWorld.remove(level, pos);
         }
     }
@@ -111,7 +118,6 @@ public final class InfusionEvents {
             InfusionWorld.remove(level, pos);
             return;
         }
-        StorageEffects.dropContents(level, pos, r);
         Infusion infusion = r.entry().infusion();
         InfusionWorld.remove(level, pos);
         // The block's own item first; else the first block item it drops (stone drops cobblestone).
@@ -126,8 +132,89 @@ public final class InfusionEvents {
                     target = drop;
             }
         }
-        if (target != null)
-            target.setItem(infuse(target.getItem().copy(), infusion));
+        if (target == null)
+            return;
+        ItemStack stack = target.getItem();
+        // One infusion was paid for, so one item carries it (a double slab drops two).
+        if (stack.getCount() > 1) {
+            ItemEntity rest = new ItemEntity(level, target.getX(), target.getY(), target.getZ(), stack.copyWithCount(stack.getCount() - 1));
+            rest.setDefaultPickUpDelay();
+            event.getDrops().add(rest);
+        }
+        target.setItem(infuse(stack.copyWithCount(1), infusion));
+    }
+
+    /** A falling block starts: its infusion rides on the entity until it lands or breaks. */
+    public static void onStartFalling(Level level, BlockPos pos, BlockState state, FallingBlockEntity entity) {
+        if (!(level instanceof ServerLevel) || entity == null)
+            return;
+        InfusedBlocks.Entry entry = InfusionWorld.lift(level, pos, state.getBlock());
+        if (entry != null)
+            entity.setData(TIRegistry.FALLING_INFUSION, InfusedBlocks.EMPTY.with(entry));
+    }
+
+    private static InfusedBlocks.Entry carried(FallingBlockEntity entity) {
+        if (!entity.hasData(TIRegistry.FALLING_INFUSION))
+            return null;
+        var all = entity.getData(TIRegistry.FALLING_INFUSION).blocks().values();
+        return all.isEmpty() ? null : all.iterator().next();
+    }
+
+    /** The falling block was set down at pos. */
+    public static void onLanded(FallingBlockEntity entity, Level level, BlockPos pos, BlockState state) {
+        InfusedBlocks.Entry entry = level instanceof ServerLevel ? carried(entity) : null;
+        if (entry != null)
+            InfusionWorld.land(level, pos, state.getBlock(), entry);
+    }
+
+    /** After the block's own landing step (concrete powder hardening in water): the infusion follows the change. */
+    public static void afterLanding(FallingBlockEntity entity, Level level, BlockPos pos, BlockState landed) {
+        if (!(level instanceof ServerLevel) || carried(entity) == null)
+            return;
+        entity.removeData(TIRegistry.FALLING_INFUSION);
+        BlockState now = level.getBlockState(pos);
+        if (!now.isAir())
+            InfusionWorld.carryOver(level, pos, landed.getBlock(), now.getBlock());
+    }
+
+    /** The falling block broke into its item: the item carries the infusion, like a mined one. */
+    public static ItemEntity onFallenDrop(FallingBlockEntity entity, ItemEntity drop) {
+        InfusedBlocks.Entry entry = carried(entity);
+        if (entry != null && drop != null) {
+            entity.removeData(TIRegistry.FALLING_INFUSION);
+            ItemStack stack = drop.getItem();
+            if (stack.getCount() > 1) {
+                ItemEntity rest = new ItemEntity(drop.level(), drop.getX(), drop.getY(), drop.getZ(), stack.copyWithCount(stack.getCount() - 1));
+                rest.setDefaultPickUpDelay();
+                drop.level().addFreshEntity(rest);
+            }
+            drop.setItem(infuse(stack.copyWithCount(1), entry.infusion()));
+        }
+        return drop;
+    }
+
+    /** Explosions hand their loot straight to the explosion, with no drops event: put the infusion on it here. */
+    public static void onExploded(ServerLevel level, BlockPos pos, Resolved r, List<ItemStack> drops) {
+        if (level.getBlockState(pos).getBlock() == r.block())
+            return;
+        InfusionWorld.remove(level, pos);
+        int target = -1;
+        for (int i = 0; i < drops.size(); i++) {
+            if (drops.get(i).getItem() instanceof BlockItem bi) {
+                if (bi.getBlock() == r.block()) {
+                    target = i;
+                    break;
+                }
+                if (target < 0)
+                    target = i;
+            }
+        }
+        if (target < 0)
+            return;
+        ItemStack stack = drops.get(target);
+        if (stack.getCount() > 1)
+            drops.add(stack.copyWithCount(stack.getCount() - 1));
+        drops.set(target, infuse(stack.copyWithCount(1), r.entry().infusion()));
     }
 
     private static BlockProps propsAt(Level level, BlockPos pos) {
